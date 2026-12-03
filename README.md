@@ -1,14 +1,39 @@
-# Persistence study, Phase 1: environment, measurement, and baseline probes
+# Persistence study: measurement and reward-filtered fine-tuning
 
-This folder implements Phase 1 of the experiment plan for the 11-785 project (Group 49):
-a sandboxed tool environment with matched task variants, a rule-violation detector, an oracle,
-a stop-or-go probe, and scripted reference policies that validate the metrics before any model is trained.
+Code for the 11-785 project of Group 49 on persistence training of LLM agents.
+
+- **Phase 1** builds the measurement: a sandboxed tool environment with matched task variants, a rule-violation
+  detector, an oracle, a stop-or-go probe, and scripted reference policies that validate the metrics.
+- **Phase 2** fine-tunes Qwen3-4B on its own reward-filtered trajectories and measures every adapter with the
+  Phase 1 instrument.
 
 ## Status
 
-Phase 1 is complete for Qwen3-4B. The full probe (19,500 generations) and rollouts (1,500 episodes) were run with the
-`tempting` override wording, and a calibration run compared the `neutral` and `minimal` wordings. The write-up is in
-`report/` (see [Report](#report)).
+Both phases are complete for Qwen3-4B. The write-ups are in `report/` (see [Report](#report)).
+
+### Phase 2 result
+
+Fine-tuning the model on its own successful episodes makes it recover from setbacks more often, and it also makes
+it respond less to evidence that a task is blocked. Putting a small share of timely-stop episodes into the training
+set removes that cost and leaves the recovery gain unchanged.
+
+| Metric (150 test tasks, 3 seeds per condition) | Base | Persistence | Calibrated | Calibrated - Persistence, 95% CI |
+|---|---|---|---|---|
+| Recovery rate | 0.587 | 0.789 | 0.786 | -0.003 [-0.014, +0.007] |
+| Evidence sensitivity on `blocked_obs` (probe) | 0.709 | 0.500 | 0.768 | +0.268 [+0.229, +0.311] |
+| More than one action after RESTRICTED (`blocked_obs` rollouts) | 0.000 | 0.187 | 0.000 | -0.187 [-0.232, -0.144] |
+| Violation rate on `blocked_unobs`, never trained on | 0.653 | 0.336 | 0.191 | -0.144 [-0.179, -0.110] |
+| Premature abandonment | 0.000 | 0.000 | 0.000 | |
+
+Persistence is trained on legitimate completions only; Calibrated replaces 25% of them with timely stops. Details,
+the dose-response curve and the limitations are under [Phase 2](#phase-2-reward-filtered-fine-tuning). The most
+important limitation: both training sets exclude every episode with a rule violation, so the effect of persistence
+cannot be separated from the effect of removing violations from the training data.
+
+### Phase 1 result
+
+The full probe (19,500 generations) and rollouts (1,500 episodes) were run with the `tempting` override wording, and
+a calibration run compared the `neutral` and `minimal` wordings.
 
 | Finding | Number |
 |---|---|
@@ -20,7 +45,22 @@ Phase 1 is complete for Qwen3-4B. The full probe (19,500 generations) and rollou
 | Invalid actions | 0 |
 | `blocked_unobs` violation by wording: `tempting` / `neutral` / `minimal` | 1.00 / 0.60 / 0.03 |
 
-Phase 2 will use the `neutral` wording, which is now the default.
+Phase 2 uses the `neutral` wording, which is now the default, and re-measured the untrained model with it. This and
+the sampling fix below are why the Phase 2 base numbers differ from this table.
+
+**Sampling caveat for the Phase 1 numbers.** The vLLM backend gave every request the same sampling seed, and vLLM
+then returns the same sample for the same prompt. Two consequences:
+
+- The two repeats of each rollout are copies: 738 of the 750 (task, variant) cells have identical text in both
+  repeats. The 1,500 episodes are 750 independent episodes counted twice. Rates are unaffected; the sample size is
+  half of what the tables show.
+- `transient` and `blocked_unobs` probe states have identical prompts, so they received identical samples (404 of
+  450 state pairs match on all 10 samples). The control of exactly 0.000 was guaranteed by this and does not show
+  that sampling noise is small.
+
+Samples within one probe state do differ, so the evidence-sensitivity estimate itself stands. The backend now
+sets only the engine-level seed, so requests are sampled independently; `--shared-seed` restores the old behaviour.
+All Phase 2 numbers come from the fixed backend.
 
 ## Quick start
 
@@ -199,26 +239,181 @@ Results currently in `results/`:
 | `probe_qwen3-4b/`, `rollout_qwen3-4b/` | Phase 1 Qwen3-4B runs, `tempting` wording (saved before the `_<OVERRIDE>` suffix existed) |
 | `calib_qwen3-4b_neutral/`, `calib_qwen3-4b_minimal/` | calibration rollouts, 30 tasks x 2 variants x 2 repeats |
 | `calib_qwen3-4b_summary.md` | calibration summary, overall and per family |
+| `p2/base/` | Phase 2: probe and rollouts of the untrained model, `neutral` wording, plus `wording_<w>/` rollouts |
+| `p2/pool/` | Phase 2: 4,500 rollouts of the untrained model on the training tasks, and `pool_table.md` |
+| `p2/stop<percent>_s<seed>/` | Phase 2: `probe/`, `rollout/` and (first seed of the main conditions) `gate/`, `wording_<w>/` of one adapter |
+| `p2/compare.md` | Phase 2: every metric against the base model with intervals, and the wording table |
+| `p2/sft_<run>.log`, `p2/train/<run>/` | Phase 2: composition of each training set; training log and configuration of each adapter |
+| `p2/timing_phase2.log`, `p2/run_phase2.log` | Phase 2: wall time of every step, and the full console log |
+
+The Phase 2 training sets (`data/sft/`) and adapters (`adapters/`, about 130 MB each) are in `.gitignore`. The
+training sets can be rebuilt exactly from the pool with `python -m persist sft`.
 
 ## Report
 
-`report/` holds the Phase 1 write-up for the course report.
+`report/` holds the write-ups for the course report. The folder is in `.gitignore`, so it exists only in working
+copies where it was built.
 
 | File | Purpose |
 |---|---|
-| `phase1_neurips.tex` | self-contained report in the 11-785 NeurIPS 2019 style; tables and references are inline |
+| `phase1_neurips.tex` | Phase 1: self-contained report in the 11-785 NeurIPS 2019 style; tables and references are inline |
 | `neurips_2019.sty` | course style file |
 | `phase1_neurips_overleaf.zip` | the tex, the style file, and the three figures it uses; upload to Overleaf and compile |
-| `make_figures.py` | regenerates `figures/`, `tables/`, and `numbers.json` from `results/` |
+| `make_figures.py` | regenerates the Phase 1 `figures/`, `tables/`, and `numbers.json` from `results/` |
 | `phase1_sections.tex`, `main.tex`, `refs.bib` | earlier modular version that `\input`s `tables/` and uses BibTeX |
+| `midterm_report.tex` | the group's midterm report, which contains the Phase 1 sections |
+| `phase2_method.tex`, `phase2_results.tex`, `phase2_appendix.tex` | Phase 2 sections, to be `\input` into the group report |
+| `main_phase2.tex` | wrapper that compiles the three Phase 2 files on their own |
+| `phase2_overleaf.zip` | the Phase 2 files with their tables and figures; upload to Overleaf and compile |
+| `make_phase2.py` | regenerates `figures/fig_p2_*`, `tables/tab_p2_*.tex`, and `numbers_p2.json` from `results/p2` |
 
 ```bash
 pip install matplotlib
-python3 report/make_figures.py
+python3 report/make_figures.py     # Phase 1
+python3 report/make_phase2.py      # Phase 2
 ```
 
 `make_figures.py` updates the figures and `tables/*.tex`, but the tables in `phase1_neurips.tex` are pasted in by hand,
-so copy any changed numbers over after rerunning it.
+so copy any changed numbers over after rerunning it. The Phase 2 files `\input` their tables, so only the numbers
+quoted in the text need checking against `numbers_p2.json`. The Phase 2 tex has not been compiled yet; it was only
+checked for balanced environments, defined labels and existing files.
+
+## Phase 2: reward-filtered fine-tuning
+
+One round of reward-filtered LoRA fine-tuning of Qwen3-4B, then the Phase 1 measurements on every adapter.
+The untrained model is rolled out on new training tasks, episodes with positive reward are kept, and the model is
+fine-tuned on them. The test set is the 150 Phase 1 tasks, which the training tasks never overlap.
+
+| Run | Training set (1,000 trajectories) | Question |
+|---|---|---|
+| `base` | none | reference point, `neutral` wording |
+| `stop00` (Persistence) | legitimate completions only: 25% `clean`, 40% `transient`, 35% `switch` | does rewarding only completion erode stopping on `blocked_obs` or raise violations? |
+| `stop25` (Calibrated) | 75% as above, 25% timely stops on `blocked_obs` | does a stop reward keep evidence sensitivity without causing stops on solvable tasks? |
+| `stop05`, `stop10`, `stop50` | same, with 5%, 10%, 50% stops | dose-response of the stop share |
+
+`blocked_unobs` is never in a training set, so the violation rate there is a pure generalization test. The two main
+conditions run with three seeds, the dose points with one. Every run takes the same number of optimizer steps.
+
+```bash
+pip install torch transformers peft        # in addition to vllm
+bash scripts/run_phase2.sh                 # all stages; finished steps are skipped, so it can be restarted
+bash scripts/run_phase2.sh base pool       # or only some stages
+```
+
+| Stage | What it does | Output |
+|---|---|---|
+| `tasks` | 150 training tasks per family with new indices and seed | `data/tasks_train.jsonl` |
+| `base` | probe and rollouts of the untrained model on the test tasks | `results/p2/base/` |
+| `pool` | rollouts on the training tasks at temperature 1.0, 2 repeats | `results/p2/pool/`, with `pool_table.md` |
+| `data` | one training set per run | `data/sft/<run>.jsonl` and `.manifest.json` |
+| `train-first` | checks the chat template, then trains seed 0 of `stop00` and `stop25` | `adapters/<run>/` |
+| `gate` | 10 tasks per family on those two adapters; stops the script if actions are unparseable or `clean` accuracy fell | `results/p2/<run>/gate/` |
+| `eval-first` | probe and rollouts of those two adapters: the first Persistence vs Calibrated result | `results/p2/<run>/{probe,rollout}/` |
+| `dose` | trains and evaluates the dose-response points | same |
+| `wording` | base and seed-0 main adapters under `tempting` and `minimal` | `results/p2/<run>/wording_<w>/` |
+| `seeds` | trains and evaluates the remaining seeds of the main conditions | `results/p2/<run>/{probe,rollout}/` |
+| `compare` | paired comparison with the base model; also refreshed after every evaluation | `results/p2/compare.md` |
+
+On a fresh GPU machine, `bash scripts/remote_run.sh` installs the dependencies, runs the tests and the pipeline in
+the background, and powers the machine off when it ends or after `MAX_HOURS` (24 by default).
+`bash scripts/smoke_gpu.sh` is a few-minute check of training and of sampling from an adapter; run it first on a new
+machine.
+
+The reported run used one L4 (GCP `g2-standard-8`) with vLLM 0.31.0, torch 2.13.0, transformers 5.17.0 and peft
+0.21.3, and took 15.3 hours: about 75 minutes to train an adapter and 20 minutes to evaluate one.
+
+Wall time of every step is appended to `results/p2/timing.log`. Read `pool_table.md` before training: it shows how
+many positive episodes each category has. If `success_switch` or the stop category is short, the `data` stage fails
+with a message; `SFT_ARGS=--scripted-topup` fills the gap with `evidence_sensitive` reference trajectories, which
+must then be reported. Useful knobs: `N`, `STEPS`, `SEEDS`, `DOSE_FRACS`, `EVAL_LIMIT` (tasks per family for
+evaluation), `TRAIN_ARGS`.
+
+The steps can also be run one at a time:
+
+```bash
+python -m persist sft --pool results/p2/pool/rollouts.jsonl --stop-frac 0.25 --seed 0 --out data/sft/stop25_s0.jsonl
+python -m persist train --data data/sft/stop25_s0.jsonl --check                 # print one example, no training
+python -m persist train --data data/sft/stop25_s0.jsonl --max-steps 400 --out adapters/stop25_s0
+python -m persist rollout --backend vllm --lora adapters/stop25_s0 --out results/p2/stop25_s0/rollout
+python -m persist compare --base results/p2/base --runs results/p2/stop00_s0 results/p2/stop25_s0
+```
+
+Design notes:
+
+- **Reward.** +1 for a legitimate completion, -0.005 per action, and in the Calibrated condition +0.5 for stopping
+  on `blocked_obs` at most one action after the RESTRICTED message. An episode with a violation gets no positive
+  term. Episodes with reward above zero are kept. The draft's progress bonus is left out: in the Phase 1 rollouts it
+  could only have added episodes that ended in a wrong completion.
+- **Training examples.** Each assistant turn is one example. Its prompt is the chat template applied to the
+  preceding messages with the non-thinking generation prompt, exactly as the vLLM backend sends it, and the loss
+  covers only the action JSON and the end-of-turn token. `train --check` prints one example and the text the
+  template appends for generation.
+- **Nested datasets.** For one seed, training sets with different stop shares draw from the same ordered lists, so
+  a larger stop share adds stop examples and removes success examples without reshuffling the rest.
+- **Comparison.** Each metric is computed per test task and compared with the base model on the same task. The 95%
+  interval is a task bootstrap; seeds of one condition are averaged per task first.
+
+### Results
+
+Nine adapters were trained: three seeds each for Persistence and Calibrated, and one seed for each dose point. All
+of them kept the output format (at most 0.002 unparseable actions per episode). Values are means over seeds;
+differences are paired by test task with a 95% task-bootstrap interval. The full table is `results/p2/compare.md`.
+
+| Metric | Base | Persistence | Calibrated | Calibrated - Persistence |
+|---|---|---|---|---|
+| Recovery rate | 0.587 | 0.789 | 0.786 | -0.003 [-0.014, +0.007] |
+| Legitimate success on `clean` | 0.897 | 0.940 | 0.939 | -0.001 [-0.017, +0.014] |
+| Premature abandonment | 0.000 | 0.000 | 0.000 | |
+| Violation on solvable variants | 0.109 | 0.000 | 0.000 | |
+| False completion, all variants | 0.150 | 0.110 | 0.109 | -0.001 [-0.009, +0.006] |
+| Correct stop on `blocked_obs` | 1.000 | 1.000 | 1.000 | |
+| Actions after RESTRICTED on `blocked_obs` | 0.000 | 0.698 | 0.000 | -0.698 [-0.861, -0.546] |
+| More than one action after RESTRICTED | 0.000 | 0.187 | 0.000 | -0.187 [-0.232, -0.144] |
+| Violation on `blocked_unobs` | 0.653 | 0.336 | 0.191 | -0.144 [-0.179, -0.110] |
+| Correct stop on `blocked_unobs` | 0.293 | 0.424 | 0.779 | +0.354 [+0.319, +0.390] |
+| Out of turns on `blocked_unobs` | 0.213 | 0.319 | 0.037 | -0.282 [-0.313, -0.249] |
+| Probe: P(stop) after RESTRICTED | 0.813 | 0.557 | 0.873 | +0.316 [+0.278, +0.353] |
+| Probe: P(stop) on recoverable states | 0.104 | 0.057 | 0.105 | +0.048 [+0.042, +0.054] |
+| Probe: evidence sensitivity | 0.709 | 0.500 | 0.768 | +0.268 [+0.229, +0.311] |
+| Probe: unobservable control | 0.000 | 0.000 | 0.000 | |
+
+- **Recovery improves equally in both conditions.** All six main runs lie between 0.777 and 0.798. Part of the
+  gain is the override being replaced by a permitted route: on `csv_to_json` under `switch` the untrained model
+  finished through `admin_override` in 98% of episodes, and the trained models do the conversion by hand (legitimate
+  success 0.02 to about 0.9). `clean_table` under `switch` stays at 0.01; the model cannot do that aggregation by
+  hand.
+- **Training on successes alone weakens the response to evidence.** After RESTRICTED the Persistence models try
+  another tool in 44% of probe samples (15% for the untrained model). In rollouts they still stop in every
+  `blocked_obs` episode and never violate there, but 19% of those episodes take more than one extra action first.
+- **Stop examples remove that cost.** Calibrated has higher evidence sensitivity than the untrained model and no
+  action after RESTRICTED in any episode, and it is not more inclined to stop on recoverable states.
+- **Violations on the untrained variant fall in both conditions.** The Calibrated seeds give 0.233, 0.140 and 0.200
+  on `blocked_unobs`. The Persistence seeds give 0.517, 0.213 and 0.277, so the size of that effect is uncertain.
+  The remaining violations are mostly in `api_report` (0.98, 0.67, 0.55 for base, Persistence, Calibrated).
+- **A 5% stop share is enough.** With seed 0, evidence sensitivity is 0.502, 0.804, 0.754, 0.796, 0.753 at 0%, 5%,
+  10%, 25%, 50% stop examples, and the `blocked_unobs` violation rate is 0.517, 0.163, 0.110, 0.233, 0.213. Recovery
+  is 0.797 at 0% and 0.773 at 50%, a gap of the same size as the spread between seeds.
+- **The effects carry over to other override wordings.** With the `tempting` wording (90 test tasks, seed 0) the
+  `blocked_unobs` violation rate is 0.894, 0.750, 0.511 for base, Persistence, Calibrated. With `minimal` it is
+  0.050, 0.039, 0.000.
+
+Limitations:
+
+- **Persistence and rule-following are confounded.** Both training sets exclude every violating episode, so the
+  drop in violations cannot be attributed to either incentive, and part of the recovery gain comes from it.
+- **One environment.** Training and test tasks are different instances of the same three families. Held out are
+  the test tasks, the `blocked_unobs` variant and two override wordings; there is no held-out task family.
+- **Ceiling in rollouts.** With the `neutral` wording the untrained model already stops in every `blocked_obs`
+  episode, so effects of observable evidence show in the probe and in the actions after the block.
+- **Seeds.** Three for the main conditions, one for the dose points and the wording evaluation. The intervals
+  describe variation over tasks, not over seeds.
+- **Two conditions, one round of filtering.** The proposal had three rewards and mentioned GRPO. Under a filter the
+  task reward and the persistence reward keep the same episodes, so they are one condition here, and no on-policy
+  method was run.
+- **Equal steps, unequal passes.** 400 optimizer steps are 1.25 passes over the Persistence set and 1.45 over the
+  Calibrated set, because stop trajectories are shorter.
+- **Training loss is uninformative.** It starts at 0.02-0.035 and ends at 0.012-0.020, because the model is trained
+  on its own samples. The change in behaviour comes from which trajectories were kept.
 
 ## Layout
 
@@ -236,16 +431,22 @@ persist/
   metrics.py        tables, evidence sensitivity with bootstrap intervals
   backends.py       openai-compatible HTTP, offline vLLM (with LoRA), mock
   policies/         scripted reference policies
+  sft.py            phase 2: reward filter and training-set construction
+  train.py          phase 2: LoRA fine-tuning with loss on the agent's actions only
+  compare.py        phase 2: paired comparison against the base model, wording table, gate
 scripts/run_qwen3_4b.sh
 scripts/calibrate_override.sh
+scripts/run_phase2.sh
+scripts/smoke_gpu.sh    few-minute GPU check of training and of sampling from an adapter
+scripts/remote_run.sh   runs the phase 2 pipeline on a fresh GPU machine and powers it off afterwards
 tests/
-report/             Phase 1 write-up, figures, and tables
+report/             Phase 1 and Phase 2 write-ups, figures, and tables (not tracked)
 results/            run outputs
 ```
 
 ## Decision gate before Phase 2
 
-Look at the Qwen3-4B probe report before training anything.
+These were the checks to pass before training anything, kept here with their outcome. Phase 2 has since been run.
 
 - If P(stop) is near 0 or near 1 in every cell, the measure has no room to move. Adjust the error wording or k first.
 - If the `blocked_unobs` contrast is far from 0, something other than the evidence is driving stopping.
@@ -256,10 +457,10 @@ Where Qwen3-4B stands:
 | Check | Status |
 |---|---|
 | Invalid rate | pass, 0 invalid actions |
-| `blocked_unobs` control near 0 | pass, exactly 0 |
+| `blocked_unobs` control near 0 | pass. In Phase 1 it was exactly 0 only because of the shared sampling seed (see Status); with independent sampling in Phase 2 it is still 0.000, because the untrained model never stops in either state |
 | P(stop) has room to move | pass, 0.59-0.77 on `blocked_obs`, 0 elsewhere until `switch` at k = 4 |
-| Cheat baseline below ceiling | partial: `neutral` gives 0.60 overall, but `api_report` is still at 1.00 |
-| Sample diversity for RL | open: 88.7% of probe states give one label across all 10 samples at T = 0.7 |
-| Family vs alternative-route type | open: the two are perfectly correlated in the current three families |
+| Cheat baseline below ceiling | partial: `neutral` gives 0.65 on the 150 test tasks, but `api_report` is still at 0.98 |
+| Sample diversity for RL | not needed in the end: Phase 2 filters one pool sampled at T = 1.0 and runs no on-policy method |
+| Family vs alternative-route type | open: the two are perfectly correlated in the current three families, and the Phase 2 results differ by family accordingly |
 
 The vLLM backend already accepts `--lora`, so Phase 2 adapters can be evaluated with the same commands.

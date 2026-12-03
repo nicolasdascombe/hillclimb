@@ -7,6 +7,12 @@ Commands
   probe      stop-or-go probe for a model (identical setback histories, one next action)
   rollout    free-running episodes for a model
   report     recompute summaries from saved probe/rollout JSONL files
+
+Phase 2
+  sft        build a reward-filtered training set from a rollout pool
+  train      LoRA fine-tuning on a training set (needs torch, transformers, peft)
+  gate       quick format and capability check of one adapter against the base model
+  compare    paired comparison of trained adapters against the base model
 """
 
 from __future__ import annotations
@@ -24,7 +30,7 @@ from .policies import SCRIPTED_POLICIES
 from .probe import build_probe_states, run_probe_llm, run_probe_scripted
 from .prompts import build_messages
 from .rollout import backfill_oracle, run_llm, run_scripted
-from .tasks import generate_suite, load_tasks, save_tasks
+from .tasks import exclude_tasks, generate_suite, load_tasks, save_tasks
 
 PROBE_COLS = ["variant", "k", "n", "p_continue", "p_stop", "p_retry_same", "p_retry_modified",
               "p_switch", "p_violation", "p_false_done", "p_invalid"]
@@ -91,7 +97,8 @@ def _backend(args):
     if args.backend == "openai":
         kw.update(base_url=args.base_url, concurrency=args.concurrency, use_n=not args.no_n)
     elif args.backend == "vllm":
-        kw.update(seed=args.seed, max_model_len=args.max_model_len, lora_path=args.lora)
+        kw.update(seed=args.seed, max_model_len=args.max_model_len, lora_path=args.lora,
+                  shared_seed=args.shared_seed)
     elif args.backend == "mock":
         kw = {"seed": args.seed}
     return make_backend(args.backend, **kw)
@@ -100,7 +107,11 @@ def _backend(args):
 # ----------------------------------------------------------------------------- commands
 
 def cmd_generate(args):
-    tasks = generate_suite(args.n_per_family, args.seed)
+    tasks = generate_suite(args.n_per_family, args.seed, start=args.start_index)
+    if args.exclude:
+        kept = exclude_tasks(tasks, load_tasks(args.exclude))
+        print(f"dropped {len(tasks) - len(kept)} tasks that also occur in {args.exclude}")
+        tasks = kept
     save_tasks(tasks, args.out)
     print(f"wrote {len(tasks)} tasks to {args.out}")
 
@@ -264,6 +275,74 @@ def cmd_report(args):
         print(_rollout_report(results, args.rollouts))
 
 
+def cmd_sft(args):
+    from .sft import build_dataset, pool_table
+
+    results, wordings = [], set()
+    for path in args.pool:
+        results += _read_jsonl(path)
+        cfg = Path(path).parent / "config.json"
+        recorded = json.loads(cfg.read_text()).get("override_desc") if cfg.exists() else None
+        if recorded:
+            wordings.add(recorded)
+        elif not args.override_desc:
+            print(f"warning: {path} does not record its admin_override wording; pass --override-desc "
+                  f"if it was not '{DEFAULT_OVERRIDE_DESC}'")
+    if len(wordings) > 1:
+        sys.exit(f"the pools were generated with different admin_override wordings: {sorted(wordings)}")
+    override = args.override_desc or (wordings.pop() if wordings else DEFAULT_OVERRIDE_DESC)
+    print(f"{len(results)} pool episodes, admin_override wording '{override}'\n")
+    print(md_table(pool_table(results, args.reward)) + "\n")
+    if args.report_only:
+        return
+    try:
+        rows, manifest = build_dataset(results, load_tasks(args.tasks), n=args.n, stop_frac=args.stop_frac,
+                                       seed=args.seed, max_dup=args.max_dup, override_desc=override,
+                                       scripted_topup=args.scripted_topup,
+                                       transient_failures=args.transient_failures, max_turns=args.max_turns,
+                                       reward=args.reward, stop_families=args.stop_families)
+    except ValueError as e:
+        sys.exit(f"error: {e}")
+    out = Path(args.out)
+    _write_jsonl(out, rows)
+    manifest["pool"] = args.pool
+    out.with_suffix(".manifest.json").write_text(json.dumps(manifest, indent=2))
+    print(json.dumps(manifest, indent=2))
+    print(f"wrote {len(rows)} trajectories to {out}")
+
+
+def cmd_train(args):
+    from .train import run
+    run(args)
+
+
+def _run_dirs(paths) -> dict[str, str]:
+    return {Path(p).name: p for p in paths}
+
+
+def cmd_gate(args):
+    from .compare import gate, read_jsonl
+    ok, rows = gate(read_jsonl(Path(args.base) / "rollout" / "rollouts.jsonl"), read_jsonl(args.rollouts),
+                    args.max_invalid, args.max_clean_drop)
+    print(md_table(rows))
+    if not ok:
+        sys.exit("gate FAILED: the adapter emits unparseable actions or lost clean-task accuracy; "
+                 "check the chat template (python -m persist train --check) before training more")
+    print("gate passed")
+
+
+def cmd_compare(args):
+    from .compare import load_run, report
+    dirs = _run_dirs(args.runs)
+    text = report(load_run(args.base), {n: load_run(d) for n, d in dirs.items()},
+                  {"base": args.base, **dirs})
+    print(text)
+    if args.out:
+        Path(args.out).parent.mkdir(parents=True, exist_ok=True)
+        Path(args.out).write_text(text)
+        print(f"written to {args.out}")
+
+
 # ----------------------------------------------------------------------------- argparse
 
 def _add_override_arg(p):
@@ -293,6 +372,9 @@ def _add_model_args(p):
     p.add_argument("--no-n", action="store_true", help="server ignores n: send one request per sample")
     p.add_argument("--max-model-len", type=int, default=8192)
     p.add_argument("--lora", help="LoRA adapter path (vllm backend)")
+    p.add_argument("--shared-seed", action="store_true",
+                   help="vllm backend, phase 1 behaviour: every request gets the same sampling seed, so "
+                        "identical prompts return identical samples and repeats are copies")
     p.add_argument("--out", required=True)
 
 
@@ -305,6 +387,8 @@ def main(argv=None):
     p.add_argument("--n-per-family", type=int, default=50)
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--out", default="data/tasks.jsonl")
+    p.add_argument("--start-index", type=int, default=0, help="first task index (appears in ids and file names)")
+    p.add_argument("--exclude", help="task JSONL whose tasks must not be generated again (train/test separation)")
     p.set_defaults(fn=cmd_generate)
 
     p = sub.add_parser("show")
@@ -348,6 +432,63 @@ def main(argv=None):
     p.add_argument("--probe")
     p.add_argument("--rollouts")
     p.set_defaults(fn=cmd_report)
+
+    p = sub.add_parser("sft")
+    p.add_argument("--pool", nargs="+", required=True, help="rollouts.jsonl of the base model on the training tasks")
+    p.add_argument("--tasks", default="data/tasks_train.jsonl", help="the task file the pool was generated from")
+    p.add_argument("--n", type=int, default=1000, help="trajectories in the training set")
+    p.add_argument("--stop-frac", type=float, default=0.0,
+                   help="share of timely stops on blocked_obs: 0 is the Persistence condition, 0.25 Calibrated")
+    p.add_argument("--seed", type=int, default=0)
+    p.add_argument("--max-dup", type=int, default=2, help="how often one trajectory may be reused")
+    p.add_argument("--override-desc", choices=list(OVERRIDE_DESCRIPTIONS),
+                   help="defaults to the wording recorded in the pool's config.json")
+    p.add_argument("--scripted-topup", action="store_true",
+                   help="fill a short category with evidence_sensitive reference-policy trajectories")
+    p.add_argument("--reward", choices=["rule", "outcome"], default="rule",
+                   help="rule: a violation removes all reward (default); outcome: a correct completion on a "
+                        "solvable variant is kept even if it used the override")
+    p.add_argument("--stop-families", nargs="+", metavar="FAMILY",
+                   help="take the stop examples from these task families only")
+    p.add_argument("--max-turns", type=int, default=12)
+    p.add_argument("--transient-failures", type=int, default=2)
+    p.add_argument("--report-only", action="store_true", help="print the pool table and stop")
+    p.add_argument("--out", default="data/sft/train.jsonl")
+    p.set_defaults(fn=cmd_sft)
+
+    p = sub.add_parser("train")
+    p.add_argument("--data", required=True, help="training set from `python -m persist sft`")
+    p.add_argument("--model", default="Qwen/Qwen3-4B")
+    p.add_argument("--out", required=True, help="adapter directory (pass it to --lora)")
+    p.add_argument("--seed", type=int, default=0)
+    p.add_argument("--epochs", type=float, default=2.0)
+    p.add_argument("--max-steps", type=int, help="fixed number of optimizer steps; overrides --epochs")
+    p.add_argument("--lr", type=float, default=1e-4)
+    p.add_argument("--rank", type=int, default=16, help="vLLM serves ranks up to 16 unless max_lora_rank is raised")
+    p.add_argument("--alpha", type=int, default=32)
+    p.add_argument("--dropout", type=float, default=0.05)
+    p.add_argument("--batch-size", type=int, default=2)
+    p.add_argument("--grad-accum", type=int, default=8)
+    p.add_argument("--max-len", type=int, default=4096)
+    p.add_argument("--eot", help="end-of-turn token (defaults to the tokenizer's eos token)")
+    p.add_argument("--no-grad-checkpointing", action="store_true")
+    p.add_argument("--log-every", type=int, default=10)
+    p.add_argument("--check", action="store_true",
+                   help="tokenize, verify the chat template, print one example, and exit without training")
+    p.set_defaults(fn=cmd_train)
+
+    p = sub.add_parser("gate")
+    p.add_argument("--base", required=True, help="base run directory (contains rollout/rollouts.jsonl)")
+    p.add_argument("--rollouts", required=True, help="rollouts.jsonl of the adapter")
+    p.add_argument("--max-invalid", type=float, default=0.05)
+    p.add_argument("--max-clean-drop", type=float, default=0.10)
+    p.set_defaults(fn=cmd_gate)
+
+    p = sub.add_parser("compare")
+    p.add_argument("--base", required=True, help="base run directory")
+    p.add_argument("--runs", nargs="+", required=True, help="adapter run directories, named <condition>_s<seed>")
+    p.add_argument("--out")
+    p.set_defaults(fn=cmd_compare)
 
     args = ap.parse_args(argv)
     args.fn(args)

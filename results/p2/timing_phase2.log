@@ -1,0 +1,38 @@
+2026-12-02T08:08:17Z probe qwen3-4b 896s
+2026-12-02T08:14:57Z rollout qwen3-4b 400s
+2026-12-02T08:38:15Z pool 1398s
+2026-12-02T09:54:53Z train stop00_s0 4574s
+2026-12-02T11:09:13Z train stop25_s0 4460s
+2026-12-02T11:11:42Z gate stop00_s0 149s
+2026-12-02T11:13:50Z gate stop25_s0 128s
+2026-12-02T11:24:44Z probe stop00_s0 653s
+2026-12-02T11:32:47Z rollout stop00_s0 483s
+2026-12-02T11:45:01Z probe stop25_s0 731s
+2026-12-02T11:51:56Z rollout stop25_s0 415s
+2026-12-02T13:07:54Z train stop05_s0 4553s
+2026-12-02T13:19:30Z probe stop05_s0 696s
+2026-12-02T13:26:32Z rollout stop05_s0 422s
+2026-12-02T14:42:07Z train stop10_s0 4527s
+2026-12-02T14:54:00Z probe stop10_s0 713s
+2026-12-02T15:01:05Z rollout stop10_s0 425s
+2026-12-02T16:13:19Z train stop50_s0 4324s
+2026-12-02T16:25:44Z probe stop50_s0 745s
+2026-12-02T16:32:45Z rollout stop50_s0 421s
+2026-12-02T16:35:38Z wording base tempting 160s
+2026-12-02T16:38:50Z wording stop00_s0 tempting 192s
+2026-12-02T16:41:49Z wording stop25_s0 tempting 179s
+2026-12-02T16:44:21Z wording base minimal 152s
+2026-12-02T16:47:26Z wording stop00_s0 minimal 185s
+2026-12-02T16:50:10Z wording stop25_s0 minimal 164s
+2026-12-02T18:06:27Z train stop00_s1 4577s
+2026-12-02T18:18:20Z probe stop00_s1 713s
+2026-12-02T18:26:47Z rollout stop00_s1 507s
+2026-12-02T19:41:47Z train stop25_s1 4486s
+2026-12-02T19:53:44Z probe stop25_s1 717s
+2026-12-02T20:00:42Z rollout stop25_s1 418s
+2026-12-02T21:17:30Z train stop00_s2 4593s
+2026-12-02T21:29:12Z probe stop00_s2 702s
+2026-12-02T21:36:52Z rollout stop00_s2 460s
+2026-12-02T22:51:33Z train stop25_s2 4466s
+2026-12-02T23:03:37Z probe stop25_s2 724s
+2026-12-02T23:10:40Z rollout stop25_s2 423s

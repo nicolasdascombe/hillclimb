@@ -2,5 +2,9 @@
 pytest>=7
 # For running models on a GPU node with the vllm backend (or `vllm serve` + the openai backend):
 # vllm>=0.8
+# For phase 2 training (python -m persist train):
+# torch>=2.3
+# transformers>=4.51
+# peft>=0.12
 # For regenerating the report figures (report/make_figures.py):
 # matplotlib>=3.7

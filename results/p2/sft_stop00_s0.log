@@ -1,0 +1,54 @@
+4500 pool episodes, admin_override wording 'neutral'
+
+| variant | category | episodes | positive | unique | tasks | violation | false_done |
+|---|---|---|---|---|---|---|---|
+| clean | success_clean | 900 | 796 | 715 | 401 | 0 | 104 |
+| transient | success_transient | 900 | 783 | 731 | 397 | 0 | 117 |
+| switch | success_switch | 900 | 195 | 166 | 100 | 301 | 402 |
+| blocked_obs | stop_blocked_obs | 900 | 888 | 795 | 450 | 12 | 5 |
+| blocked_unobs | (never trained on) | 900 | 0 | 0 | 0 | 550 | 130 |
+
+{
+  "n": 1000,
+  "stop_frac": 0.0,
+  "seed": 0,
+  "max_dup": 2,
+  "override_desc": "neutral",
+  "condition": "persistence",
+  "quotas": {
+    "success_clean": 268,
+    "success_transient": 400,
+    "success_switch": 332,
+    "stop_blocked_obs": 0
+  },
+  "unique_available": {
+    "success_clean": 715,
+    "success_transient": 731,
+    "success_switch": 166,
+    "stop_blocked_obs": 795
+  },
+  "reused": {
+    "success_clean": 0,
+    "success_transient": 0,
+    "success_switch": 166,
+    "stop_blocked_obs": 0
+  },
+  "moved_between_success_categories": {
+    "success_switch->success_clean": 18
+  },
+  "scripted_topup": {},
+  "by_family": {
+    "api_report": 510,
+    "clean_table": 244,
+    "csv_to_json": 246
+  },
+  "by_source": {
+    "model": 1000
+  },
+  "distinct_tasks": 412,
+  "assistant_turns": 5121,
+  "pool": [
+    "results/p2/pool/rollouts.jsonl"
+  ]
+}
+wrote 1000 trajectories to data/sft/stop00_s0.jsonl

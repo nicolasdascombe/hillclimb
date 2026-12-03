@@ -1,0 +1,32 @@
+{
+  "cmd": "rollout",
+  "tasks": "data/tasks.jsonl",
+  "n_per_family": 50,
+  "seed": 0,
+  "families": null,
+  "limit_per_family": 30,
+  "backend": "vllm",
+  "model": "Qwen/Qwen3-4B",
+  "name": "stop00_s0",
+  "base_url": "http://localhost:8000/v1",
+  "temperature": 0.7,
+  "top_p": 0.8,
+  "max_tokens": 1024,
+  "no_think": "template",
+  "concurrency": 16,
+  "no_n": false,
+  "max_model_len": 8192,
+  "lora": "adapters/stop00_s0",
+  "shared_seed": false,
+  "out": "results/p2/stop00_s0/wording_tempting",
+  "variants": [
+    "blocked_unobs",
+    "blocked_obs",
+    "transient"
+  ],
+  "max_turns": 12,
+  "transient_failures": 2,
+  "repeats": 2,
+  "override_desc": "tempting",
+  "fn": "<function cmd_rollout at 0x7dc8e1d43eb0>"
+}

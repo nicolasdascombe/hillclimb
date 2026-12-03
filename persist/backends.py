@@ -84,7 +84,7 @@ class VLLMBackend(Backend):
     def __init__(self, model: str, temperature: float = 0.7, top_p: float = 0.8, top_k: int = 20,
                  max_tokens: int = 1024, no_think: str = "template", seed: int = 0,
                  max_model_len: int = 8192, gpu_memory_utilization: float = 0.9,
-                 lora_path: str | None = None, **llm_kwargs):
+                 lora_path: str | None = None, shared_seed: bool = False, **llm_kwargs):
         from vllm import LLM, SamplingParams  # imported lazily: only needed on GPU nodes
         self._SamplingParams = SamplingParams
         self.llm = LLM(model=model, seed=seed, max_model_len=max_model_len,
@@ -96,12 +96,18 @@ class VLLMBackend(Backend):
             self.lora = LoRARequest("adapter", 1, lora_path)
         self.temperature, self.top_p, self.top_k = temperature, top_p, top_k
         self.max_tokens, self.no_think, self.seed = max_tokens, no_think, seed
+        # A per-request seed makes vLLM return identical samples for identical prompts, so repeated
+        # episodes of one (task, variant) are copies and transient / blocked_unobs probe states match
+        # sample for sample. Phase 1 ran that way (shared_seed=True reproduces it). By default only
+        # the engine-level seed is set, and requests draw independently.
+        self.shared_seed = shared_seed
 
     def sample(self, conversations, n=1):
         if self.no_think == "soft":
             conversations = [_apply_soft_no_think(c) for c in conversations]
         params = self._SamplingParams(n=n, temperature=self.temperature, top_p=self.top_p,
-                                      top_k=self.top_k, max_tokens=self.max_tokens, seed=self.seed)
+                                      top_k=self.top_k, max_tokens=self.max_tokens,
+                                      seed=self.seed if self.shared_seed else None)
         kwargs = {}
         if self.no_think == "template":
             kwargs["chat_template_kwargs"] = {"enable_thinking": False}
