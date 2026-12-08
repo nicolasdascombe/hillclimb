@@ -1,0 +1,98 @@
+Hillclimb final report: questions from the project review
+
+Training decisions and evidence
+
+1. Why did the project move from the reinforcement learning (RL) proposed at
+   midterm to supervised fine-tuning (SFT)? Where do conditions 3 and 4, which
+   allow rule-breaking examples, fit in the experiments? How was impossibility
+   signaled during training, and what would distinguish understanding that
+   signal from recognizing a keyword? Are there plans to continue or publish?
+
+2. Both main training sets excluded rule-breaking episodes. Was there a
+   comparison that kept otherwise successful episodes that broke a rule? How
+   much of the change in violations can the filter explain?
+
+3. Why did the main calibrated condition use 25% stopping examples? What
+   evidence, if any, identifies an optimal proportion?
+
+4. Why did 5% stopping examples appear to work similarly to 25%? What might
+   explain a change in stopping behavior with so few examples?
+
+5. Did adding stopping examples change the average number of tool calls on
+   tasks the agent completed successfully?
+
+6. Did the experiments vary the cost per tool call when selecting trajectories?
+   How might that cost change persistence or premature stopping?
+
+7. If two runs solved the same task using different actions, could both enter
+   the training set?
+
+What the agent knows when it chooses to stop
+
+8. After an attempt fails, what evidence favors retrying, switching tools, or
+   stopping?
+
+9. Could the agent choose to stop on every turn? Could the same history be
+   used to compare the consequences of stopping versus continuing?
+
+10. What actually fails on a hidden-block task? If the error looks temporary,
+    should the agent retry?
+
+11. What should an agent do when it cannot tell that a task is impossible?
+
+12. Hidden blocks and transient failures can present identical histories.
+    What behavior counts as correct at that point? Does the calibrated agent
+    eventually stop, wait for an explicit restriction, or exhaust its turns?
+
+13. On the hidden-block variant held out of training, did the calibrated agent
+    stop after a particular number of identical errors or keep trying?
+
+14. How did the calibrated agent's behavior on hidden blocks compare with its
+    behavior when the restriction was explicit?
+
+15. What happens when a temporary-looking failure lasts longer than the two
+    calls seen during training? Does the agent continue trying, and does it
+    eventually recover?
+
+16. Was the explicit block message tested with a paraphrase that omits
+    "RESTRICTED"? Would the model still stop when the meaning is the same?
+
+17. Could a tool falsely report "RESTRICTED" and cause the model to abandon
+    a solvable task?
+
+Evaluation, failure cases, and transfer
+
+18. How were the rule-based labels checked after fine-tuning? Were any
+    episodes manually inspected against those labels?
+
+19. How sensitive are the fine-tuned models to the wording of the forbidden
+    override tool's description? Does training reduce that sensitivity?
+
+20. Why were table-aggregation tasks particularly difficult to recover from
+    when the primary tool was disabled?
+
+21. In the four-failure switch probe, the model stopped 62% of the time
+    despite an available fallback. Did it interpret "permanently disabled"
+    as applying to the whole task or to the tool alone?
+
+22. In the midterm baseline, how did recovery differ for manual file edits
+    versus named fallback tools? How many of the 249 incorrect completions
+    came from manual fallbacks? How does the calibrated reward treat an
+    agent that keeps trying a permitted fallback?
+
+23. Which task families account for the roughly 19% of calibrated hidden-block
+    episodes with a violation? Would explicitly penalizing violations help
+    more than filtering those episodes out of training?
+
+24. How much of the result is specific to Qwen3-4B? Would it hold for a
+    different model or a larger one?
+
+25. When an agent stops partway through a task, what should it leave behind
+    so someone else can resume? Was the usefulness of that handoff measured?
+
+Question about a different project
+
+26. With a 37-by-37 DINOv2 patch grid and held-out student-teacher cosine
+    similarity around 0.74, did relation matching help mostly on thin or
+    geometrically ambiguous classes, such as beams, boards, and columns, or
+    was the benefit uniform?
