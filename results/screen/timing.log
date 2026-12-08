@@ -1,0 +1,16 @@
+2026-12-03T23:11:43Z rollout phi-4-mini-instruct 903s
+2026-12-03T23:28:24Z probe phi-4-mini-instruct 1001s
+2026-12-03T23:30:00Z rollout smollm3-3b FAILED after 95s
+2026-12-03T23:34:10Z rollout granite-4.1-3b 250s
+2026-12-03T23:47:25Z probe granite-4.1-3b 794s
+2026-12-04T00:11:22Z rollout granite-4.1-8b 1436s
+2026-12-04T00:35:25Z probe granite-4.1-8b 1442s
+2026-12-04T00:47:36Z rollout falcon3-7b-instruct 730s
+2026-12-04T01:02:59Z probe falcon3-7b-instruct 921s
+2026-12-04T01:15:56Z rollout qwen3-8b 775s
+2026-12-04T01:30:41Z probe qwen3-8b 884s
+2026-12-04T01:39:50Z rollout smollm3-3b 519s
+2026-12-04T01:50:07Z probe smollm3-3b 615s
+2026-12-04T01:54:13Z calib qwen3-8b ok
+2026-12-04T01:57:36Z calib phi-4-mini-instruct ok
+2026-12-04T02:07:22Z calib granite-4.1-8b ok

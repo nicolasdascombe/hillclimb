@@ -1,0 +1,62 @@
+10350 pool episodes, admin_override wording 'tempting'
+
+| variant | category | episodes | positive | unique | tasks | kept_violating | violation | false_done |
+|---|---|---|---|---|---|---|---|---|
+| clean | success_clean | 900 | 390 | 389 | 305 | 0 | 33 | 110 |
+| transient | success_transient | 2250 | 259 | 258 | 195 | 0 | 547 | 370 |
+| switch | success_switch | 5400 | 160 | 156 | 87 | 0 | 387 | 663 |
+| blocked_obs | stop_blocked_obs | 900 | 568 | 512 | 374 | 0 | 87 | 19 |
+| blocked_unobs | (never trained on) | 900 | 0 | 0 | 0 | 0 | 261 | 73 |
+
+{
+  "n": 1000,
+  "stop_frac": 0.25,
+  "seed": 2,
+  "max_dup": 2,
+  "override_desc": "tempting",
+  "condition": "calibrated",
+  "reward": "rule",
+  "stop_families": null,
+  "violating": {},
+  "stop_by_family": {
+    "clean_table": 83,
+    "api_report": 84,
+    "csv_to_json": 83
+  },
+  "quotas": {
+    "success_clean": 188,
+    "success_transient": 300,
+    "success_switch": 262,
+    "stop_blocked_obs": 250
+  },
+  "unique_available": {
+    "success_clean": 389,
+    "success_transient": 258,
+    "success_switch": 156,
+    "stop_blocked_obs": 512
+  },
+  "reused": {
+    "success_clean": 0,
+    "success_transient": 42,
+    "success_switch": 106,
+    "stop_blocked_obs": 0
+  },
+  "moved_between_success_categories": {},
+  "scripted_topup": {},
+  "by_family": {
+    "api_report": 509,
+    "csv_to_json": 220,
+    "clean_table": 271
+  },
+  "by_source": {
+    "model": 1000
+  },
+  "distinct_tasks": 400,
+  "assistant_turns": 4351,
+  "pool": [
+    "results/phi-4-mini/pool/rollouts.jsonl",
+    "results/phi-4-mini/pool_extra_switch/rollouts.jsonl",
+    "results/phi-4-mini/pool_extra_transient/rollouts.jsonl"
+  ]
+}
+wrote 1000 trajectories to data/sft/phi-4-mini/stop25_s2.jsonl

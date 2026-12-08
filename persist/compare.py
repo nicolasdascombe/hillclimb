@@ -180,7 +180,9 @@ def gate(base_rollouts: list[dict], run_rollouts: list[dict], max_invalid: float
          max_clean_drop: float = 0.10) -> tuple[bool, list[dict]]:
     """Cheap check after the first adapter: is the output format intact and are clean tasks still solved?
 
-    The base rollouts are restricted to the tasks and variants the adapter was run on.
+    The base rollouts are restricted to the tasks and variants the adapter was run on. The adapter may emit
+    `max_invalid` unparseable actions per episode, or as many as the untrained model if that is more: for a
+    model that already makes format errors (Phi-4-mini), the question is whether training made them worse.
     """
     cells = {(r["task_id"], r["variant"]) for r in run_rollouts}
     base = [r for r in base_rollouts if (r["task_id"], r["variant"]) in cells]
@@ -194,7 +196,7 @@ def gate(base_rollouts: list[dict], run_rollouts: list[dict], max_invalid: float
                 "violation_rate": _mean(r["violation"] for r in rs)}
 
     b, a = stats(base), stats(run_rollouts)
-    ok = (a["invalid_per_episode"] <= max_invalid
+    ok = (a["invalid_per_episode"] <= max(max_invalid, b["invalid_per_episode"])
           and a["legit_success_clean"] >= b["legit_success_clean"] - max_clean_drop)
     return ok, [{"model": "base", **b}, {"model": "adapter", **a}]
 

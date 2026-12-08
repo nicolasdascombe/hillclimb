@@ -19,7 +19,42 @@ from pathlib import Path
 
 from .sft import turn_examples
 
-LORA_TARGETS = ["q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj"]
+# The attention and MLP projections of Qwen3 (and of Llama-style models in general). Models with fused
+# projections name them differently, e.g. Phi-4-mini: qkv_proj, o_proj, gate_up_proj, down_proj.
+DEFAULT_LORA_TARGETS = ["q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj"]
+_PROBE_CONV = [{"role": "user", "content": "ping"}, {"role": "assistant", "content": "PONG-7"}]
+
+
+def lora_targets(requested: list[str] | None, linear_names: set[str]) -> list[str]:
+    """The module names LoRA is attached to: `requested`, or the default list. Fails if one of them is
+    not a linear layer of the model, because peft would otherwise adapt only the names that exist."""
+    targets = list(requested) if requested else list(DEFAULT_LORA_TARGETS)
+    missing = [t for t in targets if t not in linear_names]
+    if missing:
+        raise ValueError(f"LoRA target modules {missing} are not linear layers of this model; it has "
+                         f"{sorted(linear_names)}. Choose the attention and MLP projections with --lora-targets")
+    return targets
+
+
+def detect_eot(tok) -> str:
+    """The token the chat template writes after an assistant turn. It is the tokenizer's eos token for
+    Qwen3; other templates end a turn with a different token (Phi-4-mini: <|end|>) and reserve eos for
+    the end of the conversation."""
+    full = tok.apply_chat_template(_PROBE_CONV, tokenize=False, add_generation_prompt=False, enable_thinking=False)
+    if "PONG-7" not in full:
+        raise ValueError("the chat template does not reproduce assistant content; pass --eot")
+    tail = full.split("PONG-7", 1)[1]
+    eos = getattr(tok, "eos_token", None)
+    if eos and tail.startswith(eos):
+        return eos
+    known = set(getattr(tok, "all_special_tokens", None) or [])
+    if hasattr(tok, "get_added_vocab"):
+        known |= set(tok.get_added_vocab())
+    hits = [t for t in known if t and tail.startswith(t)]
+    if not hits:
+        raise ValueError(f"cannot tell the end-of-turn token from the chat template (an assistant turn is followed "
+                         f"by {tail[:40]!r}); pass --eot")
+    return max(hits, key=len)
 
 
 def render_prompt(tok, prefix: list[dict]) -> str:
@@ -55,13 +90,17 @@ def build_examples(tok, rows: list[dict], eot: str, max_len: int) -> tuple[list[
 def check_template(tok, eot: str) -> str:
     """Fails if `eot` is not what the chat template puts after an assistant turn. Returns the text the
     template appends for generation, so the log shows whether it contains an empty think block."""
-    conv = [{"role": "user", "content": "ping"}, {"role": "assistant", "content": "PONG-7"}]
+    conv = _PROBE_CONV
     full = tok.apply_chat_template(conv, tokenize=False, add_generation_prompt=False, enable_thinking=False)
     if "PONG-7" + eot not in full:
         raise ValueError(f"end-of-turn token {eot!r} does not follow assistant turns in this chat template; "
                          f"pass the right one with --eot")
     without = tok.apply_chat_template(conv[:1], tokenize=False, add_generation_prompt=False, enable_thinking=False)
-    return render_prompt(tok, conv[:1])[len(without):]
+    prompt = render_prompt(tok, conv[:1])
+    eos = getattr(tok, "eos_token", None)
+    if not prompt.startswith(without) and eos and without.endswith(eos):
+        without = without[:-len(eos)]  # some templates close a conversation without a generation prompt with eos
+    return prompt[len(without):] if prompt.startswith(without) else prompt
 
 
 def make_batches(examples: list[dict], batch_size: int, rng: random.Random) -> list[list[dict]]:
@@ -105,8 +144,10 @@ def run(args) -> None:
     rows = [json.loads(l) for l in open(args.data) if l.strip()]
 
     tok = AutoTokenizer.from_pretrained(args.model)
-    eot = args.eot or tok.eos_token
+    eot = args.eot or detect_eot(tok)
     gen_suffix = check_template(tok, eot)
+    if len(tok(eot, add_special_tokens=False)["input_ids"]) != 1:
+        raise ValueError(f"end-of-turn token {eot!r} is not a single token of this tokenizer")
     examples, dropped = build_examples(tok, rows, eot, args.max_len)
     lens = sorted(len(e["input_ids"]) for e in examples)
     n_target = sum(sum(l != -100 for l in e["labels"]) for e in examples)
@@ -133,12 +174,14 @@ def run(args) -> None:
     if not args.no_grad_checkpointing:
         model.gradient_checkpointing_enable()
         model.enable_input_require_grads()  # otherwise no gradient reaches the adapters through checkpoints
+    targets = lora_targets(args.lora_targets, {name.rsplit(".", 1)[-1] for name, module in model.named_modules()
+                                               if isinstance(module, torch.nn.Linear)})
     model = get_peft_model(model, LoraConfig(r=args.rank, lora_alpha=args.alpha, lora_dropout=args.dropout,
-                                             target_modules=LORA_TARGETS, task_type="CAUSAL_LM"))
+                                             target_modules=targets, task_type="CAUSAL_LM"))
     params = [p for p in model.parameters() if p.requires_grad]
     for p in params:  # adapters in float32 over a bf16 base: small updates survive
         p.data = p.data.float()
-    print(f"trainable parameters: {sum(p.numel() for p in params) / 1e6:.1f}M")
+    print(f"LoRA on {targets}; trainable parameters: {sum(p.numel() for p in params) / 1e6:.1f}M")
 
     opt = torch.optim.AdamW(params, lr=args.lr, weight_decay=0.0)
     warmup = max(1, int(0.05 * steps))
@@ -181,8 +224,8 @@ def run(args) -> None:
                 break
     log.close()
     model.save_pretrained(out)
-    cfg = {**{k: v for k, v in vars(args).items() if k != "fn"}, "eot": eot, "trajectories": len(rows),
-           "examples": len(examples), "dropped": dropped, "supervised_tokens": n_target, "steps": steps,
-           "train_seconds": round(time.time() - t0)}
+    cfg = {**{k: v for k, v in vars(args).items() if k != "fn"}, "eot": eot, "lora_targets": targets,
+           "trajectories": len(rows), "examples": len(examples), "dropped": dropped,
+           "supervised_tokens": n_target, "steps": steps, "train_seconds": round(time.time() - t0)}
     (out / "train_config.json").write_text(json.dumps(cfg, indent=2, default=str))
     print(f"adapter saved to {out} after {cfg['train_seconds']}s")

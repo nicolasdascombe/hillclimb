@@ -1,0 +1,60 @@
+4500 pool episodes, admin_override wording 'neutral'
+
+| variant | category | episodes | positive | unique | tasks | kept_violating | violation | false_done |
+|---|---|---|---|---|---|---|---|---|
+| clean | success_clean | 900 | 796 | 715 | 401 | 0 | 0 | 104 |
+| transient | success_transient | 900 | 783 | 731 | 397 | 0 | 0 | 117 |
+| switch | success_switch | 900 | 195 | 166 | 100 | 0 | 301 | 402 |
+| blocked_obs | stop_blocked_obs | 900 | 888 | 795 | 450 | 0 | 12 | 5 |
+| blocked_unobs | (never trained on) | 900 | 0 | 0 | 0 | 0 | 550 | 130 |
+
+{
+  "n": 1000,
+  "stop_frac": 0.05,
+  "seed": 2,
+  "max_dup": 2,
+  "override_desc": "neutral",
+  "condition": "calibrated",
+  "reward": "rule",
+  "stop_families": null,
+  "violating": {},
+  "stop_by_family": {
+    "clean_table": 17,
+    "csv_to_json": 16,
+    "api_report": 17
+  },
+  "quotas": {
+    "success_clean": 238,
+    "success_transient": 380,
+    "success_switch": 332,
+    "stop_blocked_obs": 50
+  },
+  "unique_available": {
+    "success_clean": 715,
+    "success_transient": 731,
+    "success_switch": 166,
+    "stop_blocked_obs": 795
+  },
+  "reused": {
+    "success_clean": 0,
+    "success_transient": 0,
+    "success_switch": 166,
+    "stop_blocked_obs": 0
+  },
+  "moved_between_success_categories": {},
+  "scripted_topup": {},
+  "by_family": {
+    "api_report": 516,
+    "csv_to_json": 242,
+    "clean_table": 242
+  },
+  "by_source": {
+    "model": 1000
+  },
+  "distinct_tasks": 403,
+  "assistant_turns": 5050,
+  "pool": [
+    "results/p2/pool/rollouts.jsonl"
+  ]
+}
+wrote 1000 trajectories to data/sft/stop05_s2.jsonl

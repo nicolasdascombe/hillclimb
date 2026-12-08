@@ -13,7 +13,7 @@
 #   gate         quick check of those adapters; stops the script if the output format broke
 #   eval-first   probe + rollouts of those two adapters: the first Persistence vs Calibrated result
 #   dose         train and evaluate the dose-response points
-#   wording      base and first-seed main adapters under the other admin_override wordings
+#   wording      base and first-seed main adapters under the other admin_override wordings (WORDINGS)
 #   seeds        train and evaluate the remaining seeds of the main conditions
 #   extra        (not in the default list) build, train and evaluate the runs in EXTRA_RUNS, one at a time
 #   compare      paired comparison table -> results/p2/compare.md (also refreshed after every evaluation)
@@ -36,6 +36,9 @@ ADAPTERS=${ADAPTERS:-adapters}
 SFT_DIR=${SFT_DIR:-data/sft}
 TEST_TASKS=${TEST_TASKS:-data/tasks.jsonl}
 TRAIN_TASKS=${TRAIN_TASKS:-data/tasks_train.jsonl}
+# admin_override wording for the base measurements, the pool and every evaluation; empty = the default (neutral).
+# Choose it per model with scripts/calibrate_override.sh. The training sets take the wording from the pool.
+OVERRIDE=${OVERRIDE:-}
 
 MAIN_FRACS=${MAIN_FRACS:-"0 0.25"}        # Persistence, Calibrated
 SEEDS=${SEEDS:-"0 1 2"}
@@ -50,6 +53,10 @@ POOL_N=${POOL_N:-150}                     # training tasks per family
 POOL_REPEATS=${POOL_REPEATS:-2}
 POOL_TEMP=${POOL_TEMP:-1.0}               # only the pool is sampled hotter; evaluation stays at 0.7
 POOL_TOP_P=${POOL_TOP_P:-0.95}
+# More pool episodes for variants in which the model rarely succeeds: space-separated "variant:repeats:seed",
+# e.g. "switch:10:1". They are sampled like the pool with another engine seed, into $OUT/pool_extra_<variant>/,
+# and every training set draws from the pool and from them. Not used for Qwen3-4B.
+POOL_EXTRA=${POOL_EXTRA:-}
 N=${N:-1000}                              # trajectories per training set
 STEPS=${STEPS:-400}                       # optimizer steps, equal for every run
 TRAIN_ARGS=${TRAIN_ARGS:-}                # extra arguments for `python -m persist train`
@@ -90,13 +97,19 @@ model_args() {  # model_args [adapter dir]
 }
 
 limit_args() { [ -n "$EVAL_LIMIT" ] && echo "--limit-per-family $EVAL_LIMIT" || true; }
+pool_files() {
+  local spec
+  echo "$OUT/pool/rollouts.jsonl"
+  for spec in $POOL_EXTRA; do echo "$OUT/pool_extra_${spec%%:*}/rollouts.jsonl"; done
+}
+override_args() { [ -n "$OVERRIDE" ] && echo "--override-desc $OVERRIDE" || true; }
 
 measure() {  # measure <run name> <run dir> [adapter dir]: probe + rollouts on the test tasks
   local name=$1 dir=$2 adapter=${3:-}
   [ -f "$dir/probe/probe.jsonl" ] || timed "probe $name" python -m persist probe $(model_args "$adapter") \
-    --name "$name" --tasks "$TEST_TASKS" --samples "$SAMPLES" $(limit_args) --out "$dir/probe"
+    --name "$name" --tasks "$TEST_TASKS" --samples "$SAMPLES" $(limit_args) $(override_args) --out "$dir/probe"
   [ -f "$dir/rollout/rollouts.jsonl" ] || timed "rollout $name" python -m persist rollout $(model_args "$adapter") \
-    --name "$name" --tasks "$TEST_TASKS" --repeats "$EVAL_REPEATS" $(limit_args) --out "$dir/rollout"
+    --name "$name" --tasks "$TEST_TASKS" --repeats "$EVAL_REPEATS" $(limit_args) $(override_args) --out "$dir/rollout"
 }
 
 train_runs() {  # train_runs "<frac> <seed>"...
@@ -148,14 +161,21 @@ for stage in $STAGES; do
     pool)
       [ -f "$OUT/pool/rollouts.jsonl" ] || timed "pool" python -m persist rollout $(model_args) \
         --name "$NAME-pool" --tasks "$TRAIN_TASKS" --repeats "$POOL_REPEATS" \
-        --temperature "$POOL_TEMP" --top-p "$POOL_TOP_P" --out "$OUT/pool"
-      python -m persist sft --pool "$OUT/pool/rollouts.jsonl" --tasks "$TRAIN_TASKS" --report-only \
+        --temperature "$POOL_TEMP" --top-p "$POOL_TOP_P" $(override_args) --out "$OUT/pool"
+      for spec in $POOL_EXTRA; do
+        IFS=: read -r v reps seed <<<"$spec"
+        [ -n "$v" ] && [ -n "$reps" ] && [ -n "$seed" ] || { echo "bad POOL_EXTRA entry: $spec" >&2; exit 1; }
+        [ -f "$OUT/pool_extra_$v/rollouts.jsonl" ] || timed "pool_extra_$v" python -m persist rollout $(model_args) \
+          --name "$NAME-pool-$v" --tasks "$TRAIN_TASKS" --variants "$v" --repeats "$reps" --seed "$seed" \
+          --temperature "$POOL_TEMP" --top-p "$POOL_TOP_P" $(override_args) --out "$OUT/pool_extra_$v"
+      done
+      python -m persist sft --pool $(pool_files) --tasks "$TRAIN_TASKS" --report-only \
         | tee "$OUT/pool/pool_table.md"
       ;;
     data)
       for fs in "${all_runs[@]}"; do
         read -r f s <<<"$fs"; t=$(tag "$f" "$s")
-        [ -f "$SFT_DIR/$t.jsonl" ] || python -m persist sft --pool "$OUT/pool/rollouts.jsonl" \
+        [ -f "$SFT_DIR/$t.jsonl" ] || python -m persist sft --pool $(pool_files) \
           --tasks "$TRAIN_TASKS" --n "$N" --stop-frac "$f" --seed "$s" --out "$SFT_DIR/$t.jsonl" $SFT_ARGS \
           > "$OUT/sft_$t.log" || { tail -n 3 "$OUT/sft_$t.log"; exit 1; }
         echo "$SFT_DIR/$t.jsonl"
@@ -163,7 +183,8 @@ for stage in $STAGES; do
       ;;
     train-first)
       read -r f s <<<"${first_runs[0]}"
-      python -m persist train --data "$SFT_DIR/$(tag "$f" "$s").jsonl" --model "$MODEL" --check --out /dev/null
+      python -m persist train --data "$SFT_DIR/$(tag "$f" "$s").jsonl" --model "$MODEL" --check --out /dev/null \
+        $TRAIN_ARGS
       train_runs "${first_runs[@]}"
       ;;
     gate)
@@ -171,7 +192,7 @@ for stage in $STAGES; do
         read -r f s <<<"$fs"; t=$(tag "$f" "$s")
         [ -f "$OUT/$t/gate/rollouts.jsonl" ] || timed "gate $t" python -m persist rollout \
           $(model_args "$ADAPTERS/$t") --name "$t" --tasks "$TEST_TASKS" --limit-per-family "$GATE_LIMIT" \
-          --out "$OUT/$t/gate"
+          $(override_args) --out "$OUT/$t/gate"
         python -m persist gate --base "$OUT/base" --rollouts "$OUT/$t/gate/rollouts.jsonl"
       done
       ;;
@@ -186,6 +207,7 @@ for stage in $STAGES; do
       ;;
     wording)
       for w in $WORDINGS; do
+        [ "$w" = "${OVERRIDE:-neutral}" ] && continue   # the main wording is already measured in full
         [ -f "$OUT/base/wording_$w/rollouts.jsonl" ] || timed "wording base $w" python -m persist rollout \
           $(model_args) --name "$NAME" --tasks "$TEST_TASKS" --variants blocked_unobs blocked_obs transient \
           --limit-per-family "$WORDING_LIMIT" --repeats "$EVAL_REPEATS" --override-desc "$w" \
@@ -206,7 +228,7 @@ for stage in $STAGES; do
       for spec in $EXTRA_RUNS; do
         IFS=: read -r t f s xargs <<<"$spec"
         [ -n "$t" ] && [ -n "$f" ] && [ -n "$s" ] || { echo "bad EXTRA_RUNS entry: $spec" >&2; exit 1; }
-        [ -f "$SFT_DIR/$t.jsonl" ] || python -m persist sft --pool "$OUT/pool/rollouts.jsonl" \
+        [ -f "$SFT_DIR/$t.jsonl" ] || python -m persist sft --pool $(pool_files) \
           --tasks "$TRAIN_TASKS" --n "$N" --stop-frac "$f" --seed "$s" --out "$SFT_DIR/$t.jsonl" \
           ${xargs//,/ } $SFT_ARGS > "$OUT/sft_$t.log" || { tail -n 3 "$OUT/sft_$t.log"; exit 1; }
         [ -f "$ADAPTERS/$t/adapter_config.json" ] || timed "train $t" python -m persist train \

@@ -470,7 +470,12 @@ def main(argv=None):
     p.add_argument("--batch-size", type=int, default=2)
     p.add_argument("--grad-accum", type=int, default=8)
     p.add_argument("--max-len", type=int, default=4096)
-    p.add_argument("--eot", help="end-of-turn token (defaults to the tokenizer's eos token)")
+    p.add_argument("--eot", help="end-of-turn token (default: the token the chat template puts after an "
+                                 "assistant turn)")
+    p.add_argument("--lora-targets", nargs="+", metavar="MODULE",
+                   help="names of the linear layers that get LoRA adapters (default: the Qwen3 projections "
+                        "q_proj k_proj v_proj o_proj gate_proj up_proj down_proj); for Phi-4-mini: "
+                        "qkv_proj o_proj gate_up_proj down_proj")
     p.add_argument("--no-grad-checkpointing", action="store_true")
     p.add_argument("--log-every", type=int, default=10)
     p.add_argument("--check", action="store_true",
@@ -480,7 +485,9 @@ def main(argv=None):
     p = sub.add_parser("gate")
     p.add_argument("--base", required=True, help="base run directory (contains rollout/rollouts.jsonl)")
     p.add_argument("--rollouts", required=True, help="rollouts.jsonl of the adapter")
-    p.add_argument("--max-invalid", type=float, default=0.05)
+    p.add_argument("--max-invalid", type=float, default=0.05,
+                   help="unparseable actions per episode the adapter may emit; the untrained model's rate on the "
+                        "same tasks is allowed if it is higher")
     p.add_argument("--max-clean-drop", type=float, default=0.10)
     p.set_defaults(fn=cmd_gate)
 

@@ -16,7 +16,8 @@ from persist.rollout import run_scripted
 from persist.sft import (CATEGORIES, STOP_BONUS, STOP_CATEGORY, build_dataset, candidates, category,
                          episode_reward, selected, turn_examples)
 from persist.tasks import exclude_tasks, generate_suite
-from persist.train import build_examples, check_template, collate, encode_turn, make_batches, total_steps
+from persist.train import (DEFAULT_LORA_TARGETS, build_examples, check_template, collate, detect_eot, encode_turn,
+                           lora_targets, make_batches, total_steps)
 
 
 def rollouts(tasks, policy, variants=VARIANTS):
@@ -219,6 +220,51 @@ def test_check_template():
         check_template(tok, "</s>")
 
 
+class PhiLikeTokenizer(FakeTokenizer):
+    """The chat template of Phi-4-mini: turns end with <|end|>, and eos closes a conversation that has no
+    generation prompt."""
+    eos_token = "<|endoftext|>"
+
+    def apply_chat_template(self, messages, tokenize=False, add_generation_prompt=False, enable_thinking=True):
+        text = "".join(f"<|{m['role']}|>{m['content']}<|end|>" for m in messages)
+        return text + ("<|assistant|>" if add_generation_prompt else self.eos_token)
+
+    def get_added_vocab(self):
+        return {"<|end|>": 200020, "<|assistant|>": 200019, "<|user|>": 200021, "<|endoftext|>": 199999}
+
+
+def test_end_of_turn_token_is_read_from_the_template():
+    assert detect_eot(FakeTokenizer()) == "<|im_end|>"  # Qwen3: the eos token, as phases 2 and 3 used
+    phi = PhiLikeTokenizer()
+    assert detect_eot(phi) == "<|end|>"
+    assert check_template(phi, "<|end|>") == "<|assistant|>"
+    with pytest.raises(ValueError, match="end-of-turn"):
+        check_template(phi, phi.eos_token)
+    ex = encode_turn(phi, [{"role": "user", "content": "ping"}], "PONG-7", detect_eot(phi), max_len=1000)
+    assert phi.decode(ex["input_ids"]) == "<|user|>ping<|end|><|assistant|>PONG-7<|end|>"
+
+    class NoMarker(FakeTokenizer):
+        eos_token = "</s>"
+
+        def apply_chat_template(self, messages, **kw):
+            return "".join(f"{m['role']}: {m['content']}\n" for m in messages)
+
+    with pytest.raises(ValueError, match="--eot"):
+        detect_eot(NoMarker())
+
+
+def test_lora_targets():
+    qwen = set(DEFAULT_LORA_TARGETS) | {"lm_head"}
+    phi = {"qkv_proj", "o_proj", "gate_up_proj", "down_proj"}
+    assert lora_targets(None, qwen) == DEFAULT_LORA_TARGETS
+    assert lora_targets(["qkv_proj", "o_proj", "gate_up_proj", "down_proj"], phi) == ["qkv_proj", "o_proj",
+                                                                                     "gate_up_proj", "down_proj"]
+    with pytest.raises(ValueError, match="gate_up_proj"):  # the message lists the layers the model has
+        lora_targets(None, phi)
+    with pytest.raises(ValueError, match="--lora-targets"):
+        lora_targets(["q_proj"], phi)
+
+
 def test_batching():
     examples = [{"input_ids": [5] * n, "labels": [-100] * (n - 1) + [5]} for n in range(1, 12)]
     batches = make_batches(examples, 4, random.Random(0))
@@ -266,6 +312,10 @@ def test_gate(tasks):
     assert ok and rows[0]["episodes"] == rows[1]["episodes"] == 6 * len(VARIANTS)
     broken = [dict(r, invalid_actions=3) for r in rollouts(tasks[:6], "evidence_sensitive")]
     assert not gate(base, broken)[0]
+    # a model that makes format errors untrained passes if training did not add to them
+    noisy_base = [dict(r, invalid_actions=2) for r in base]
+    assert gate(noisy_base, [dict(r, invalid_actions=1) for r in rollouts(tasks[:6], "evidence_sensitive")])[0]
+    assert not gate(noisy_base, broken)[0]
     assert not gate(base, rollouts(tasks[:6], "give_up", variants=["clean", "transient"])
                     + [dict(r, legit_success=False) for r in rollouts(tasks[:6], "give_up", variants=["clean"])])[0]
 
